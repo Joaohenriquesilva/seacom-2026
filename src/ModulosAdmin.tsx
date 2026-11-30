@@ -28,6 +28,8 @@ export default function ModulosAdmin({isOwner,activeTab}:{isOwner:boolean,active
  const [totalRevision,setTotalRevision]=useState(0);
  const [activitiesLoading,setActivitiesLoading]=useState(false);
  const [qrLoading,setQrLoading]=useState(false);
+ const [checkinLink,setCheckinLink]=useState('');
+ const [copyStatus,setCopyStatus]=useState('');
  const permissions=['noticias.visualizar','noticias.criar','noticias.editar','noticias.excluir','noticias.publicar','site.editar','inscricoes.exportar','credenciamento.visualizar'];
  useEffect(()=>{if(!sb)return;(async()=>{
   const results=await Promise.all(permissions.map(async p=>{const {data}=await sb.rpc('seacom_can',{p_permission:p});return [p,!!data] as const}));
@@ -105,7 +107,7 @@ export default function ModulosAdmin({isOwner,activeTab}:{isOwner:boolean,active
     const available=data||[];
     setActivities(available);
     if(!available.some(item=>item.id===activity)){
-     setActivity('');setQr('');setEnrollments([]);
+     setActivity('');setQr('');setCheckinLink('');setCopyStatus('');setEnrollments([]);
     }
    }catch(e:any){
     if(current)setActivityError(e.message);
@@ -152,12 +154,22 @@ export default function ModulosAdmin({isOwner,activeTab}:{isOwner:boolean,active
  async function makeQR(){
   if(!activity||qrLoading)return;
   setQrLoading(true);
+  setCopyStatus('');
   const link=window.location.origin+window.location.pathname+'?checkin='+encodeURIComponent(activity);
   try {
    const qrcode=await import('qrcode');
    setQr(await qrcode.toDataURL(link,{width:360,margin:2}));
+   setCheckinLink(link);
   }catch(e:any){setMessage('QR Code: '+e.message)}
   finally{setQrLoading(false);}
+ }
+ async function copyCheckinLink(){
+  try {
+   await navigator.clipboard.writeText(checkinLink);
+   setCopyStatus('Link copiado.');
+  } catch {
+   setCopyStatus('Selecione o endereço no campo e copie manualmente.');
+  }
  }
  async function exportExcel(kind:'inscritos'|'presencas') {
   const selected=activities.find(item=>item.id===activity);
@@ -197,7 +209,7 @@ export default function ModulosAdmin({isOwner,activeTab}:{isOwner:boolean,active
  <select className={input} value={showTotal?'all':activity} disabled={busy||qrLoading} onChange={e=>{
   const all=e.target.value==='all';
   setShowTotal(all);setActivity(all?'':e.target.value);
-  setQr('');setEnrollments([]);setEnrollError('');setMessage('');
+  setQr('');setCheckinLink('');setCopyStatus('');setEnrollments([]);setEnrollError('');setMessage('');
  }}>
   <option value="">{activitiesLoading?'Carregando atividades…':activities.length?'Selecione uma atividade':'Nenhuma atividade publicada'}</option>
   <option value="all">Total de inscritos em todos os eventos</option>
@@ -219,7 +231,15 @@ export default function ModulosAdmin({isOwner,activeTab}:{isOwner:boolean,active
    <button type="button" className={btn} disabled={!activity||busy||activitiesLoading||!!activityError} onClick={()=>void exportExcel('inscritos')}>Exportar lista de inscritos (.xlsx)</button>
    <p className="basis-full text-sm text-slate-600">Para imprimir a lista de inscritos, abra a planilha exportada no Excel e selecione Arquivo → Imprimir.</p>
   </>}
- </div>{qr&&<div className="space-y-2"><img src={qr} alt="QR Code da atividade selecionada" className="w-64 h-64"/><a href={qr} download={`seacom-qr-${activity}.png`} className="underline text-indigo-700">Baixar QR Code PNG</a></div>}
+ </div>{qr&&<div className="space-y-3">
+  <img src={qr} alt="QR Code da atividade selecionada" className="w-64 h-64"/>
+  <a href={qr} download={`seacom-qr-${activity}.png`} className="underline text-indigo-700">Baixar QR Code PNG</a>
+  <label className="block text-sm font-medium">Link para confirmar presença
+   <input className={input} readOnly value={checkinLink} onFocus={event=>event.currentTarget.select()}/>
+  </label>
+  <button type="button" className={btn} onClick={copyCheckinLink}>Copiar link</button>
+  <p role="status" className="text-sm">{copyStatus}</p>
+ </div>}
  {activity&&<div className="border rounded-xl p-4 space-y-3"><div className="flex flex-wrap justify-between items-center gap-2"><h4 className="font-bold">Participantes inscritos nesta atividade ({enrollments.length})</h4><button type="button" className="border rounded-lg px-3 py-2 disabled:opacity-50" onClick={()=>setEnrollmentRefresh(value=>value+1)} disabled={enrollLoading}>{enrollLoading?'Atualizando...':'Atualizar lista'}</button></div>
  <p className="text-sm text-slate-600">Inscrição e presença são etapas diferentes. A presença só fica confirmada depois que o participante usa o QR Code no horário permitido.</p>
  {enrollError&&<p role="alert" className="text-red-700 text-sm">Não foi possível consultar inscritos: {enrollError}.</p>}
