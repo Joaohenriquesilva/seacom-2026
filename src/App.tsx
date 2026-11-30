@@ -1,4 +1,5 @@
 import ConsultarInscricao from './ConsultarInscricao';
+import { deadlineReached, type RegistrationSettings } from './lib/registrationDeadlines';
 import { displayTime } from './lib/displayTime';
 import {scheduleDefaults,typeLabel,compareSchedule} from './lib/scheduleConfig';
 import {newsToHtml} from './lib/newsRichText';
@@ -254,6 +255,9 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('admin') === 'login' ? 'admin' : 'home';
   };
   const [activeTab, setActiveTabState] = useState(getPageFromUrl);
+  const [registrationSettings, setRegistrationSettings] = useState<RegistrationSettings>();
+  const [registrationClock, setRegistrationClock] = useState(Date.now);
+  const [registrationSettingsError, setRegistrationSettingsError] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
   const [animateCover, setAnimateCover] = useState(() => activeTab === 'home');
@@ -1011,6 +1015,37 @@ export default function App() {
     });
   };
 
+  useEffect(() => {
+    if (activeTab !== 'register' && activeTab !== 'schedule') return;
+    let live = true;
+    async function refresh() {
+      try {
+        const { supabase } = await import('./lib/supabase');
+        const { data, error } = await supabase.from('seacom_registration_settings')
+          .select('closes_at,message,activity_deadlines').eq('id', 1).single();
+        if (error) throw error;
+        if (live) {
+          setRegistrationSettings(data);
+          setRegistrationSettingsError(false);
+        }
+      } catch {
+        if (live) setRegistrationSettingsError(true);
+      }
+    }
+    void refresh();
+    const poll = window.setInterval(refresh, 15000);
+    const clock = window.setInterval(() => setRegistrationClock(Date.now()), 1000);
+    setRegistrationClock(Date.now());
+    return () => {
+      live = false;
+      window.clearInterval(poll);
+      window.clearInterval(clock);
+    };
+  }, [activeTab, contentRevision]);
+
+  const registrationClosed = deadlineReached(registrationSettings?.closes_at, registrationClock);
+  const activityClosed = (id: string) => deadlineReached(registrationSettings?.activity_deadlines[id], registrationClock);
+
   const handleToggleActivitySelection = (actId) => {
     setRegForm((prev) => {
       const exists = prev.selectedActivityIds.includes(actId);
@@ -1020,6 +1055,7 @@ export default function App() {
           selectedActivityIds: prev.selectedActivityIds.filter((id) => id !== actId)
         };
       }
+      if (activityClosed(actId)) return prev;
       return {
         ...prev,
         selectedActivityIds: [...prev.selectedActivityIds, actId]
@@ -1052,6 +1088,12 @@ export default function App() {
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
     if (registrationBusy) return;
+    if (!registrationSettings || deadlineReached(registrationSettings.closes_at, Date.now())) {
+      showToast('As inscrições estão indisponíveis neste momento.', 'error'); return;
+    }
+    if (regForm.selectedActivityIds.some(id => deadlineReached(registrationSettings.activity_deadlines[id], Date.now()))) {
+      showToast('Remova da seleção as atividades encerradas e tente novamente.', 'error'); return;
+    }
     if (!regForm.name.trim() || !regForm.email.trim() || !regForm.cpfOrId.trim() || !regForm.course.trim() || !regForm.institution.trim() || !/^\(\d{2}\) \d{5}-\d{4}$/.test(regForm.phone)) {
       showToast('Preencha todos os dados e o telefone no formato (00) 99999-9999.', 'error'); return;
     }
@@ -1690,11 +1732,12 @@ export default function App() {
                         <span className="text-xs text-slate-700 block font-semibold">{act.location}</span>
                         <button
                           onClick={() => handleQuickSelectFromSchedule(act.id)}
+                          disabled={!registrationSettings || registrationClosed || activityClosed(act.id)}
                           className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition ${
                             isAlreadySelected ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white'
-                          }`}
+                          } disabled:opacity-60`}
                         >
-                          {isAlreadySelected ? 'Selecionado' : 'Selecionar para Inscrição'}
+                          {registrationClosed || activityClosed(act.id) ? 'Inscrições encerradas' : isAlreadySelected ? 'Selecionado' : 'Selecionar para Inscrição'}
                         </button>
                       </div>
                     </div>
@@ -1807,6 +1850,9 @@ export default function App() {
             <div className="grid lg:grid-cols-12 gap-8">
               <div className="lg:col-span-12 max-w-4xl w-full mx-auto">
                 <button type="button" onClick={() => setActiveTab("consultar-inscricao")} className="inline-block mb-4 text-sm font-bold text-indigo-700 underline">Consultar inscrição</button>
+                {registrationSettings?.message.trim() && (
+                  <p className="mb-4 whitespace-pre-wrap break-words rounded-2xl border bg-surface p-5">{registrationSettings.message}</p>
+                )}
                 {completedRegistration ? (
                   <div className="bg-surface rounded-3xl border-2 border-emerald-500/40 p-6 sm:p-10 shadow-xl space-y-6">
                     <div className="flex justify-between items-center border-b pb-6">
@@ -1826,6 +1872,11 @@ export default function App() {
                       Nova Inscrição
                     </button>
                   </div>
+                ) : registrationClosed || !registrationSettings ? (
+                  <section className="rounded-3xl border bg-surface p-6">
+                    <h1 className="text-2xl font-extrabold">{registrationClosed ? 'Inscrições encerradas' :
+                      registrationSettingsError ? 'Não foi possível carregar as inscrições' : 'Carregando inscrições…'}</h1>
+                  </section>
                 ) : (
                   <form onSubmit={handleRegisterSubmit} className="bg-surface rounded-3xl border p-6 sm:p-8 shadow-sm space-y-8">
                     <h1 className="text-2xl font-extrabold text-slate-900">Ficha de Inscrição</h1>
@@ -1890,10 +1941,13 @@ export default function App() {
                           const isChecked = regForm.selectedActivityIds.includes(act.id);
                           const day = getDayInfo(act.dayId);
                           return (
-                            <div
+                            <button
                               key={act.id}
+                              type="button"
+                              aria-pressed={isChecked}
+                              disabled={activityClosed(act.id) && !isChecked}
                               onClick={() => handleToggleActivitySelection(act.id)}
-                              className={`p-4 rounded-2xl border-2 cursor-pointer transition flex items-start gap-3.5 ${
+                              className={`w-full text-left p-4 rounded-2xl border-2 transition flex items-start gap-3.5 disabled:opacity-60 ${
                                 isChecked ? 'border-indigo-600 bg-indigo-50/40' : 'border-slate-200 bg-surface'
                               }`}
                             >
@@ -1909,11 +1963,14 @@ export default function App() {
                                   {typeLabel(act.type,scheduleLabels)} • {scheduleDayLabels[act.isoDate]?.trim() || day.label} ({day.date})
                                 </span>
                                 <h3 className="text-sm font-bold text-slate-900">{act.title}</h3>
+                                {activityClosed(act.id) && <p className="text-sm font-semibold text-amber-800">
+                                  {isChecked ? 'Inscrições encerradas. Clique para remover da seleção.' : 'Inscrições encerradas'}
+                                </p>}
                                 <p className="mt-1 break-words text-xs text-slate-600">
                                   <span className="font-semibold">Local:</span> {act.location?.trim() || 'Local a definir'}
                                 </p>
                               </div>
-                            </div>
+                            </button>
                           );
                         })}
                       </div>
@@ -1921,7 +1978,7 @@ export default function App() {
 
                     <button
                       type="submit"
-                      disabled={registrationBusy}
+                      disabled={registrationBusy || !regForm.selectedActivityIds.length || regForm.selectedActivityIds.some(activityClosed)}
                       className="w-full py-4 rounded-2xl bg-indigo-600 text-white font-extrabold text-sm shadow-lg disabled:opacity-60"
                     >
                       {registrationBusy ? "Salvando inscrição..." : "Confirmar Inscrição"}
