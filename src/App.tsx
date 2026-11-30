@@ -1169,6 +1169,17 @@ export default function App() {
     } finally { setRegistrationBusy(false); }
   };
 
+  const consultRegistrationButton = (
+    <button
+      type="button"
+      onClick={() => setActiveTab('consultar-inscricao')}
+      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm shadow-indigo-500/20 transition"
+    >
+      <span>Consultar inscrição</span>
+      <ArrowRight aria-hidden="true" className="w-4 h-4" />
+    </button>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-indigo-600 selection:text-white">
       {toast && (
@@ -1849,7 +1860,11 @@ export default function App() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
             <div className="grid lg:grid-cols-12 gap-8">
               <div className="lg:col-span-12 max-w-4xl w-full mx-auto">
-                <button type="button" onClick={() => setActiveTab("consultar-inscricao")} className="inline-block mb-4 text-sm font-bold text-indigo-700 underline">Consultar inscrição</button>
+                {(completedRegistration || registrationClosed || !registrationSettings) && (
+                  <div className="mb-4 flex justify-end">
+                    {consultRegistrationButton}
+                  </div>
+                )}
                 {registrationSettings?.message.trim() && (
                   <p className="mb-4 whitespace-pre-wrap break-words rounded-2xl border bg-surface p-5">{registrationSettings.message}</p>
                 )}
@@ -1879,7 +1894,10 @@ export default function App() {
                   </section>
                 ) : (
                   <form onSubmit={handleRegisterSubmit} className="bg-surface rounded-3xl border p-6 sm:p-8 shadow-sm space-y-8">
-                    <h1 className="text-2xl font-extrabold text-slate-900">Ficha de Inscrição</h1>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h1 className="text-2xl font-extrabold text-slate-900">Ficha de Inscrição</h1>
+                      <div className="ml-auto">{consultRegistrationButton}</div>
+                    </div>
                     <div className="space-y-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Nome Completo *</label>
