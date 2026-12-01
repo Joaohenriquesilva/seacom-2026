@@ -31,6 +31,8 @@ export default function EmailInscritosAdmin() {
   const [activity, setActivity] = useState('all');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [images, setImages] = useState<{ path: string; url: string; alt: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -48,9 +50,32 @@ export default function EmailInscritosAdmin() {
     return () => { active = false; };
   }, []);
 
+  async function addImage(file: File) {
+    const extension = { 'image/png': 'png', 'image/jpeg': 'jpg' }[file.type];
+    if (!extension || file.size === 0 || file.size > 5 * 1024 * 1024 || images.length >= 5) {
+      setStatus('Escolha até cinco imagens JPG ou PNG de até 5 MB cada.');
+      return;
+    }
+    setUploading(true);
+    setStatus('');
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Entre novamente no painel.');
+      const bucket = supabase.storage.from('seacom-images');
+      const path = `cover/${session.user.id}/email-${crypto.randomUUID()}.${extension}`;
+      const { error } = await bucket.upload(path, file, { contentType: file.type });
+      if (error) throw new Error(error.message);
+      setImages(current => [...current, { path, url: bucket.getPublicUrl(path).data.publicUrl, alt: '' }]);
+    } catch (error) {
+      setStatus('Não foi possível carregar a imagem. ' + (error instanceof Error ? error.message : ''));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function review(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || uncertain || !subject.trim() || !message.trim()) return;
+    if (busy || uploading || uncertain || !subject.trim() || (!message.trim() && !images.length)) return;
     setBusy(true);
     setStatus('');
     try {
@@ -71,10 +96,11 @@ export default function EmailInscritosAdmin() {
     try {
       const result = await notice({
         action: 'send', activity, subject, message, audience: preview.audience, requestId: crypto.randomUUID(),
+        ...(images.length ? { images: images.map(({ path, alt }) => ({ path, alt })) } : {}),
       });
       setStatus(`${result.accepted} de ${result.total} e-mails aceitos pelo Brevo.${result.error ? ' ' + result.error : ''}`);
       setUncertain(!!result.error);
-      if (!result.error) { setSubject(''); setMessage(''); }
+      if (!result.error) { setSubject(''); setMessage(''); setImages([]); }
     } catch (error) {
       setStatus((error instanceof Error ? error.message + ' ' : '') + 'Confira o histórico no Brevo antes de tentar novamente.');
       setUncertain(true);
@@ -87,7 +113,7 @@ export default function EmailInscritosAdmin() {
   return <section className="max-w-3xl space-y-4">
     <h2 className="text-lg font-bold">E-mails aos inscritos</h2>
     <form className="space-y-4" onSubmit={review}>
-      <fieldset className="space-y-4" disabled={busy || !!preview || uncertain}>
+      <fieldset className="space-y-4" disabled={busy || uploading || !!preview || uncertain}>
         <label className="block">Destinatários
           <select className={field} value={activity} onChange={e => setActivity(e.target.value)}>
             <option value="all">Todos os inscritos confirmados</option>
@@ -100,8 +126,29 @@ export default function EmailInscritosAdmin() {
           <input className={field} required maxLength={160} value={subject} onChange={e => setSubject(e.target.value)} />
         </label>
         <label className="block">Mensagem
-          <textarea className={field} required rows={9} maxLength={10000} value={message} onChange={e => setMessage(e.target.value)} />
+          <textarea className={field} required={!images.length} rows={9} maxLength={10000} value={message} onChange={e => setMessage(e.target.value)} />
         </label>
+        <label className="block">
+          Inserir imagem no corpo do e-mail (JPG ou PNG)
+          <input className={field} type="file" accept="image/png,image/jpeg" disabled={images.length >= 5}
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void addImage(file);
+            }} />
+        </label>
+        <p className="text-sm text-slate-600">As imagens aparecem abaixo do texto. Envie somente imagens que possam ficar públicas.</p>
+        {images.map(image => <div key={image.path} className="space-y-2 rounded-xl border p-3">
+          <img className="max-h-40 max-w-full" src={image.url} alt={image.alt || 'Imagem do e-mail'} />
+          <label className="block">Descrição da imagem
+            <input className={field} maxLength={160} value={image.alt} onChange={event => {
+              const alt = event.target.value;
+              setImages(current => current.map(item => item.path === image.path ? { ...item, alt } : item));
+            }} />
+          </label>
+          <button className="underline" type="button" onClick={() => setImages(current => current.filter(item => item.path !== image.path))}>Remover imagem</button>
+        </div>)}
+        {uploading && <p role="status">Carregando imagem…</p>}
         {!preview && <button className={button} type="submit">{busy ? 'Aguarde…' : 'Revisar envio'}</button>}
       </fieldset>
     </form>
@@ -109,6 +156,7 @@ export default function EmailInscritosAdmin() {
       <p><strong>{preview.count}</strong> {preview.count === 1 ? 'destinatário' : 'destinatários'}. Cada endereço recebe uma única cópia.</p>
       <p className="font-bold break-words">{subject}</p>
       <p className="whitespace-pre-wrap break-words">{message}</p>
+      {images.map(image => <img key={image.path} className="h-auto max-w-full" src={image.url} alt={image.alt} />)}
       <button className={button} type="button" disabled={busy} onClick={send}>{busy ? 'Enviando…' : 'Confirmar envio'}</button>
       <button className="ml-3 underline" type="button" disabled={busy} onClick={() => setPreview(null)}>Voltar à edição</button>
     </section>}
